@@ -237,10 +237,11 @@ function page(_req, res) {
 }
 
 app.get('/sw.js', (_req, res) => {
-  res.set('Cache-Control', 'public, max-age=0, must-revalidate').sendFile(path.join(root, 'sw.js'))
+  res.set('Cache-Control', 'private, no-cache').sendFile(path.join(root, 'sw.js'))
 })
 app.get(['/', '/index.html'], page)
-app.get('/app.js', (_req, res) => res.set('Cache-Control', 'no-cache').sendFile(path.join(root, 'app.js')))
+// private: otherwise Cloudflare lets browsers keep the script for 4 hours, out of step with the page
+app.get('/app.js', (_req, res) => res.set('Cache-Control', 'private, no-cache').sendFile(path.join(root, 'app.js')))
 app.get('/manifest.json', (_req, res) => res.sendFile(path.join(root, 'manifest.json')))
 app.use('/vendor', express.static(path.join(root, 'vendor'), { maxAge: '30d', immutable: true }))
 app.use('/icons', express.static(path.join(root, 'icons')))
