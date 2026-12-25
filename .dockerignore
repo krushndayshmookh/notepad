@@ -4,3 +4,4 @@ secrets
 k8s
 scripts
 api
+.cache

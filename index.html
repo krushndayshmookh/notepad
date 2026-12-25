@@ -2,114 +2,381 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Krushn's Notepad</title>
+    <meta name="description" content="Krushn's notepad" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#fbfbf9" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#15171a" media="(prefers-color-scheme: dark)" />
 
-    <!-- pwa manifest -->
     <link rel="manifest" href="manifest.json" />
-
-    <meta name="theme-color" content="#ffffff" />
-
-    <!-- icons -->
-    <link
-      rel="shortcut icon"
-      href="icons/mipmap-xxxhdpi/notepad.png"
-      type="image/png" />
-
+    <link rel="icon" href="icons/mipmap-xxxhdpi/notepad.png" type="image/png" />
     <link rel="apple-touch-icon" href="icons/mipmap-xxxhdpi/notepad.png" />
 
     <style>
-      @import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@300&display=swap');
+      :root {
+        --bg: #fbfbf9;
+        --ink: #1e2227;
+        --muted: #5b626c;
+        --line: #e3e3de;
+        --surface: #ffffff;
+        --strong: #1e2227;
+        --on-strong: #ffffff;
+        --danger: #a11a0e;
+        --warn: #8a4b00;
+        --ok: #2f7d4f;
+        --focus: #2b6cd4;
+        --mono: ui-monospace, 'SF Mono', SFMono-Regular, 'Cascadia Mono', 'Roboto Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+        --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #15171a;
+          --ink: #e2e5e9;
+          --muted: #9ba3ad;
+          --line: #2b2f35;
+          --surface: #1d2024;
+          --strong: #e2e5e9;
+          --on-strong: #15171a;
+          --danger: #ff9f93;
+          --warn: #f0b55a;
+          --ok: #6fcf97;
+          --focus: #8ab4ff;
+        }
+        /* Pasted text often carries its own black-on-white colours: drop those here (on
+           screen only). A block that has its own background, such as pasted code, keeps both. */
+        :is(#note, .preview) :is([style], font):not([style*="background"]:not([style*="transparent"]), [style*="background"]:not([style*="transparent"]) *) {
+          color: inherit !important;
+          background-color: transparent !important;
+        }
+        :is(#note, .preview) [style*="background"]:not([style*="transparent"]):not([style^="color:"], [style*=" color:"], [style*=";color:"]) {
+          color: #1e2227;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      html {
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+        scroll-padding-top: 64px;
+      }
 
       body {
-        font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
-        font-size: 14px;
-        line-height: 1.42857143;
-        color: #333;
-        background-color: #fff;
         margin: 0;
+        font-family: var(--sans);
+        font-size: 15px;
+        line-height: 1.4;
+        color: var(--ink);
+        background: var(--bg);
+      }
+
+      [v-cloak] .after-start {
+        display: none;
+      }
+
+      [v-cloak] #status {
+        visibility: hidden;
       }
 
       #header {
-        background-color: #f5f5f5;
-        border-bottom: 1px solid #e5e5e5;
-        padding-bottom: 10px;
-        padding-top: 10px;
-        padding-left: 24px;
-        padding-right: 24px;
+        position: sticky;
+        top: 0;
+        z-index: 2;
         display: flex;
-        flex-direction: row;
-        max-width: 100vw;
+        align-items: center;
+        gap: 12px;
+        height: calc(48px + env(safe-area-inset-top));
+        padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+        background: var(--bg);
+        border-bottom: 1px solid var(--line);
       }
 
       #header h1 {
         margin: 0;
-        font-size: 18px;
-        line-height: 1.33333333;
-        display: inline-block;
-        flex-grow: 1;
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        white-space: nowrap;
       }
 
-      #header #status {
-        text-align: right;
-        margin-top: 0px;
-        margin-right: 10px;
-        display: inline-block;
+      #status {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 13px;
+        white-space: nowrap;
       }
 
-      #notebody {
-        box-sizing: border-box;
+      #status .text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      #status .dot {
+        flex: none;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--muted);
+      }
+
+      #status[data-state='saved'] .dot {
+        background: var(--ok);
+      }
+
+      #status[data-state='saving'] .dot,
+      #status[data-state='loading'] .dot {
+        animation: pulse 1s ease-in-out infinite;
+      }
+
+      #status[data-state='offline'],
+      #status[data-state='offline-copy'] {
+        color: var(--warn);
+      }
+
+      #status[data-state='offline'] .dot,
+      #status[data-state='offline-copy'] .dot {
+        background: var(--warn);
+      }
+
+      #status[data-state='error'],
+      #status[data-state='conflict'],
+      #status[data-state='failed'] {
+        color: var(--danger);
+        font-weight: 600;
+      }
+
+      #status[data-state='error'] .dot,
+      #status[data-state='conflict'] .dot,
+      #status[data-state='failed'] .dot {
+        background: var(--danger);
+      }
+
+      #status .count {
+        color: var(--muted);
+        font-weight: 400;
+      }
+
+      @keyframes pulse {
+        50% {
+          opacity: 0.3;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #status .dot {
+          animation: none !important;
+        }
+      }
+
+      @media (max-width: 520px) {
+        #status .count {
+          display: none;
+        }
+      }
+
+      button {
+        font: inherit;
+        color: inherit;
+      }
+
+      .quiet {
+        flex: none;
+        min-height: 36px;
+        padding: 0 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: transparent;
+        font-size: 13px;
+        cursor: pointer;
+      }
+
+      .quiet:hover:not(:disabled) {
+        background: var(--surface);
+        border-color: var(--muted);
+      }
+
+      .quiet:disabled {
+        color: var(--muted);
+        opacity: 0.6;
+        cursor: default;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+
+      #note {
+        display: block;
         width: 100%;
-        height: calc(100vh - 45px);
-        overflow-y: scroll;
-        padding: 24px;
-        max-width: 100vw;
-        font-family: 'Roboto Mono', monospace;
+        max-width: calc(84ch + 48px);
+        min-height: calc(100vh - 49px);
+        min-height: calc(100dvh - 49px - env(safe-area-inset-top));
+        margin: 0 auto;
+        padding: 20px max(16px, env(safe-area-inset-right)) 40vh max(16px, env(safe-area-inset-left));
+        font-family: var(--mono);
+        font-size: 16px;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
         outline: none;
+        -webkit-tap-highlight-color: transparent;
+        transition: opacity 0.15s;
       }
 
-      #signin {
-        box-sizing: border-box;
-        width: min(360px, calc(100vw - 32px));
-        border: 1px solid #e5e5e5;
-        border-radius: 12px;
+      @media (min-width: 700px) {
+        #note {
+          padding: 32px 24px 40vh;
+          font-size: 15px;
+          line-height: 1.65;
+        }
+      }
+
+      #note[aria-busy='true'] {
+        opacity: 0.55;
+      }
+
+      #note[contenteditable='true']:empty::before {
+        content: 'Start typing…';
+        color: var(--muted);
+      }
+
+      #note a,
+      .preview a {
+        color: inherit;
+        text-decoration-color: var(--muted);
+        text-underline-offset: 2px;
+      }
+
+      #note img,
+      .preview img {
+        max-width: 100%;
+        height: auto;
+      }
+
+      #note pre,
+      .preview pre {
+        white-space: pre-wrap;
+        font: inherit;
+      }
+
+      /* Code pasted from an editor asks for no wrapping, which pushes the page sideways. */
+      :is(#note, .preview) [style*='white-space'],
+      :is(#note, .preview) [style*='text-wrap'] {
+        white-space: pre-wrap !important;
+      }
+
+      #note table,
+      .preview table {
+        display: block;
+        max-width: 100%;
+        overflow-x: auto;
+      }
+
+      #notice {
+        max-width: calc(84ch + 48px);
+        margin: 0 auto;
+        padding: 24px max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+      }
+
+      #notice p {
+        margin: 0 0 12px;
+      }
+
+      dialog {
+        width: min(400px, calc(100vw - 32px));
+        max-height: calc(100dvh - 32px);
+        border: 1px solid var(--line);
+        border-radius: 14px;
         padding: 24px;
         font-size: 16px;
+        line-height: 1.45;
+        color: var(--ink);
+        background: var(--surface);
+        box-shadow: 0 16px 48px rgba(0, 0, 0, 0.25);
       }
 
-      #signin::backdrop {
-        background: rgba(0, 0, 0, 0.4);
+      dialog::backdrop {
+        background: rgba(10, 12, 14, 0.5);
       }
 
-      #signin h2 {
+      dialog h2 {
+        margin: 0 0 12px;
+        font-size: 19px;
+        line-height: 1.25;
+      }
+
+      dialog p {
         margin: 0 0 16px;
-        font-size: 20px;
       }
 
-      #signin button,
-      #signin input {
-        box-sizing: border-box;
+      dialog .hint {
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      .big,
+      dialog input {
+        display: block;
         width: 100%;
         min-height: 48px;
-        border-radius: 8px;
-        border: 1px solid #767676;
-        padding: 0 12px;
+        border-radius: 10px;
+        border: 1px solid var(--muted);
+        padding: 0 14px;
         font: inherit;
-        background: #fff;
-        color: #333;
+        background: var(--surface);
+        color: var(--ink);
       }
 
-      #signin button.primary {
-        background: #222;
-        border-color: #222;
-        color: #fff;
+      .big {
+        cursor: pointer;
         font-weight: 600;
+      }
+
+      .big + .big {
+        margin-top: 10px;
+      }
+
+      .big.primary {
+        background: var(--strong);
+        border-color: var(--strong);
+        color: var(--on-strong);
+      }
+
+      .big:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+
+      .alert {
+        color: var(--danger);
+      }
+
+      .alert:empty {
+        display: none;
       }
 
       #signin summary {
         padding: 14px 0;
         cursor: pointer;
+        color: var(--muted);
+      }
+
+      #signin details[open] summary {
+        color: var(--ink);
       }
 
       #signin form {
@@ -117,195 +384,197 @@
         gap: 8px;
       }
 
-      #signin-message {
-        margin: 0 0 16px;
-        color: #a40000;
+      #signin label {
+        font-size: 14px;
+        color: var(--muted);
       }
 
-      #signin-message:empty {
-        display: none;
+      #history {
+        width: min(760px, calc(100vw - 32px));
+        height: min(720px, calc(100dvh - 32px));
+        padding: 0;
+        overflow: hidden;
+      }
+
+      #history[open] {
+        display: flex;
+        flex-direction: column;
+      }
+
+      #history header {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 12px 12px 20px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      #history header h2 {
+        flex: 1;
+        margin: 0;
+        font-size: 17px;
+      }
+
+      #history .scroll {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 12px 20px 20px;
+      }
+
+      #history ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+
+      #history li button {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 2px 16px;
+        width: 100%;
+        min-height: 52px;
+        padding: 10px 4px;
+        border: 0;
+        border-bottom: 1px solid var(--line);
+        background: transparent;
+        text-align: left;
+        font-size: 15px;
+        cursor: pointer;
+      }
+
+      #history li button:hover {
+        background: var(--bg);
+      }
+
+      #history li .why {
+        flex-basis: 100%;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      #history li .size {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .preview {
+        font-family: var(--mono);
+        font-size: 14px;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
+      }
+
+      #history footer {
+        flex: none;
+        padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
+        border-top: 1px solid var(--line);
+      }
+
+      #history footer p {
+        margin: 0 0 10px;
       }
     </style>
   </head>
   <body>
-    <main id="app">
-      <div id="header">
-        <h1>Krushn's Notepad</h1>
+    <div id="app" v-cloak>
+      <header id="header">
+        <h1>Notepad</h1>
+        <div id="status" :data-state="state" role="status" aria-live="polite">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="text">{{ statusText }}<span class="count after-start" v-if="state === 'saved' && count !== null"> · {{ countText }}</span></span>
+        </div>
+        <button type="button" class="quiet after-start" v-if="state === 'error' || state === 'offline'" @click="retryNow">Retry</button>
+        <button type="button" class="quiet after-start" v-if="state === 'conflict'" @click="showConflict">Choose</button>
+        <button type="button" class="quiet" id="history-open" :disabled="!ready" @click="openHistory">History</button>
+      </header>
 
-        <span id="status">
-          <span v-if="savingNote">saving...</span>
-
-          {{characterCount}}
-        </span>
+      <div id="notice" class="after-start" v-if="state === 'failed'">
+        <p class="alert" role="alert">The note could not be loaded, so it cannot be edited yet. Trying again by itself.</p>
+        <button type="button" class="quiet" @click="retryNow">Try again</button>
       </div>
-      <div
-        id="notebody"
-        contenteditable
-        v-html="note"
-        @input.sync="saveNote"></div>
-    </main>
+
+      <main
+        v-once
+        id="note"
+        ref="note"
+        role="textbox"
+        aria-multiline="true"
+        aria-label="Note"
+        aria-busy="true"
+        aria-readonly="true"
+        contenteditable="false"
+        spellcheck="true"></main>
+
+      <dialog id="conflict" ref="conflict" aria-labelledby="conflict-title">
+        <h2 id="conflict-title">This note was changed somewhere else</h2>
+        <p>
+          The note on this device and the saved note are different. Choose which one to keep. The other one goes to
+          History, so nothing is lost.
+        </p>
+        <p class="hint">On this device: {{ conflictMine }}<br />Saved note: {{ conflictTheirs }}</p>
+        <p class="alert" role="alert">{{ conflictError }}</p>
+        <button type="button" class="big primary" id="conflict-mine" :disabled="conflictBusy" @click="keepMine">
+          Keep what is on this device
+        </button>
+        <button type="button" class="big" id="conflict-theirs" :disabled="conflictBusy" @click="takeTheirs">
+          Use the saved note
+        </button>
+      </dialog>
+
+      <dialog id="history" ref="history" aria-labelledby="history-title">
+        <header>
+          <button type="button" class="quiet" id="history-back" v-if="preview" @click="preview = null">Back</button>
+          <h2 id="history-title">{{ preview ? previewTitle : 'History' }}</h2>
+          <button type="button" class="quiet" id="history-close" @click="closeHistory">Close</button>
+        </header>
+        <div class="scroll" ref="historyScroll" tabindex="-1">
+          <p class="alert" role="alert">{{ historyError }}</p>
+          <template v-if="!preview">
+            <p class="hint" v-if="historyLoading">Loading…</p>
+            <p class="hint" v-else-if="!versions.length && !historyError">
+              No earlier versions yet. A copy is kept as you edit, and always before a large deletion.
+            </p>
+            <ul v-else>
+              <li v-for="version in versions" :key="version.id">
+                <button type="button" @click="openVersion(version)">
+                  <span>{{ version.when }}</span>
+                  <span class="size">{{ version.size }}</span>
+                  <span class="why">{{ version.why }}</span>
+                </button>
+              </li>
+            </ul>
+          </template>
+          <div class="preview" v-else v-html="preview.html"></div>
+        </div>
+        <footer v-if="preview">
+          <p class="hint">{{ canRestore ? 'The current note is kept in History when you restore.' : 'Wait until the note is saved before restoring.' }}</p>
+          <button type="button" class="big primary" id="history-restore" :disabled="!canRestore" @click="restore">
+            Restore this version
+          </button>
+        </footer>
+      </dialog>
+    </div>
 
     <dialog id="signin" aria-labelledby="signin-title">
       <h2 id="signin-title">Sign in to Notepad</h2>
-      <p id="signin-message" role="alert"></p>
-      <button type="button" class="primary" id="signin-central">Sign in</button>
+      <p id="signin-message" class="alert" role="alert"></p>
+      <button type="button" class="big primary" id="signin-central">Sign in</button>
       <details id="signin-details">
         <summary>Use the notepad password</summary>
         <form id="signin-form">
           <label for="signin-password">Password</label>
-          <input
-            id="signin-password"
-            type="password"
-            autocomplete="current-password"
-            required />
-          <button type="submit">Open notepad</button>
+          <input id="signin-password" type="password" autocomplete="current-password" required />
+          <button type="submit" class="big">Open notepad</button>
         </form>
       </details>
     </dialog>
 
-    <!-- vue -->
-    <script src="https://cdn.jsdelivr.net/npm/vue/dist/vue.js"></script>
-    <!-- localforage -->
-    <script src="https://cdn.jsdelivr.net/npm/localforage@1.10.0/dist/localforage.min.js"></script>
-
-    <script>
-      function debounce(fn, delay) {
-        var timeoutID = null
-        return function () {
-          clearTimeout(timeoutID)
-          var args = arguments
-          var that = this
-          timeoutID = setTimeout(function () {
-            fn.apply(that, args)
-          }, delay)
-        }
-      }
-
-      // Asks how to sign in. The central login leaves this page and comes back signed in;
-      // the password is resolved to the caller.
-      var signinMessages = {
-        denied: 'This account cannot open the notepad.',
-        expired: 'Signing in took too long. Please try again.',
-        failed: 'Signing in did not work. Please try again.',
-        unavailable: 'The login server is not reachable. Use the password for now.',
-      }
-      var signinProblem = signinMessages[new URLSearchParams(location.search).get('signin')] || ''
-      if (location.search) history.replaceState(null, '', location.pathname)
-
-      var signinPending = null
-      function askToSignIn(message) {
-        if (signinPending) return signinPending
-        signinPending = new Promise(async function (resolve) {
-          var dialog = document.getElementById('signin')
-          var central = document.getElementById('signin-central')
-          var details = document.getElementById('signin-details')
-          var enabled = await fetch('/api/auth/me')
-            .then((response) => response.json())
-            .then((data) => data.enabled)
-            .catch(() => false)
-          central.hidden = !enabled
-          details.open = !enabled
-          document.getElementById('signin-message').textContent = message
-          central.onclick = function () {
-            location.href = '/api/auth/login'
-          }
-          document.getElementById('signin-form').onsubmit = function (event) {
-            event.preventDefault()
-            var input = document.getElementById('signin-password')
-            var entered = input.value
-            input.value = ''
-            dialog.close()
-            signinPending = null
-            resolve(entered)
-          }
-          dialog.oncancel = (event) => event.preventDefault()
-          dialog.showModal()
-        })
-        return signinPending
-      }
-
-      var app = new Vue({
-        el: '#app',
-        data: {
-          note: '',
-          savedNote: '',
-          savingNote: false,
-        },
-        mounted: async function () {
-          this.savedNote = (await localforage.getItem('note')) || ''
-          this.note = this.savedNote
-
-          this.api('/api/note')
-            .then((response) => response.json())
-            .then((data) => {
-              const serverNote = data.body
-
-              if (serverNote !== this.savedNote) {
-                this.note = serverNote
-                this.savedNote = serverNote
-                localforage.setItem('note', serverNote)
-              }
-            })
-        },
-        methods: {
-          // The central login is a cookie. A saved password is sent along if there is one.
-          // On 401 the dialog asks how to sign in.
-          api: async function (url, options) {
-            options = options || {}
-            var message = signinProblem
-            signinProblem = ''
-            while (true) {
-              var headers = Object.assign({}, options.headers || {})
-              var password = localStorage.getItem('notepad-password')
-              if (password) headers['x-notepad-password'] = password
-              var response = await fetch(url, Object.assign({}, options, { headers: headers }))
-              if (response.status === 429) {
-                message = 'Too many wrong passwords. Wait 15 minutes, or use Sign in.'
-              } else if (response.status !== 401) {
-                return response
-              } else if (password) {
-                message = 'That password is not right.'
-              }
-              localStorage.removeItem('notepad-password')
-              localStorage.setItem('notepad-password', await askToSignIn(message))
-            }
-          },
-          saveNote: debounce(async function (e) {
-            this.savingNote = true
-            await localforage.setItem('note', e.target.innerHTML)
-            this.api('/api/note', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ body: e.target.innerHTML }),
-            })
-            this.savedNote = e.target.innerHTML
-            this.savingNote = false
-          }, 500),
-        },
-        computed: {
-          characterCount: function () {
-            return this.savedNote.length
-          },
-        },
-      })
-    </script>
-
-    <!-- pwa -->
-    <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker
-            .register('/sw.js')
-            .then((registration) => {
-              console.log('SW registered: ', registration)
-            })
-            .catch((registrationError) => {
-              console.log('SW registration failed: ', registrationError)
-            })
-        })
-      }
-    </script>
+    <script src="/vendor/vue.min.js"></script>
+    <script src="/vendor/localforage.min.js"></script>
+    <script src="/vendor/purify.min.js"></script>
+    <script src="/app.js"></script>
   </body>
 </html>

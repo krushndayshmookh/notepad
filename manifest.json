@@ -1,6 +1,6 @@
 {
-  "background_color": "#ffffff",
-  "description": "Krushn's Notepad",
+  "background_color": "#fbfbf9",
+  "description": "Krushn's notepad",
   "dir": "ltr",
   "display": "standalone",
   "name": "Krushn's Notepad",
@@ -9,7 +9,7 @@
   "short_name": "Notepad",
   "start_url": "/",
   "id": "com.dayshmookh.notepad",
-  "theme_color": "#ffffff",
+  "theme_color": "#fbfbf9",
   "categories": [],
   "screenshots": [],
   "shortcuts": [],
@@ -48,7 +48,7 @@
     },
     {
       "src": "icons/1024.png",
-      "sizes": "any",
+      "sizes": "1024x1024",
       "type": "image/png",
       "purpose": "maskable"
     }
