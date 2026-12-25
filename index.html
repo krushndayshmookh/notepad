@@ -117,7 +117,7 @@
           this.savedNote = await localforage.getItem('note')
           this.note = this.savedNote
 
-          fetch('/api/note')
+          this.api('/api/note')
             .then((response) => response.json())
             .then((data) => {
               const serverNote = data.body
@@ -130,10 +130,26 @@
             })
         },
         methods: {
+          // Sends the saved password with each request and asks for it once when the
+          // server answers 401. The password stays in this browser's local storage.
+          api: async function (url, options) {
+            options = options || {}
+            for (var attempt = 0; attempt < 3; attempt++) {
+              var headers = Object.assign({}, options.headers || {})
+              var password = localStorage.getItem('notepad-password')
+              if (password) headers['x-notepad-password'] = password
+              var response = await fetch(url, Object.assign({}, options, { headers: headers }))
+              if (response.status !== 401) return response
+              var entered = window.prompt('Password')
+              if (!entered) break
+              localStorage.setItem('notepad-password', entered)
+            }
+            throw new Error('not signed in')
+          },
           saveNote: debounce(async function (e) {
             this.savingNote = true
             await localforage.setItem('note', e.target.innerHTML)
-            fetch('/api/note', {
+            this.api('/api/note', {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',

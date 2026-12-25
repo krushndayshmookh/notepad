@@ -11,7 +11,7 @@ self.addEventListener("message", (event) => {
 });
 
 workbox.routing.registerRoute(
-  new RegExp('/*'),
+  ({ url }) => !url.pathname.startsWith('/api/'),
   new workbox.strategies.StaleWhileRevalidate({
     cacheName: CACHE
   })
