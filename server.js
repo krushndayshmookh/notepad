@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import pg from 'pg'
+import { mountOidc } from './oidc.js'
 
 const PORT = Number(process.env.PORT || 3000)
 const HOST = process.env.HOST || '0.0.0.0'
@@ -47,6 +48,7 @@ function recordFailure(req) {
 }
 
 function requirePassword(req, res, next) {
+  if (signedIn(req)) return next() // central login, see oidc.js
   if (!PASSWORD) return next()
   if (blocked(req)) return res.status(429).json({ error: 'too many attempts' })
   const given = req.get('x-notepad-password') || ''
@@ -59,6 +61,8 @@ const app = express()
 app.disable('x-powered-by')
 app.set('trust proxy', true)
 app.use(express.json({ limit: '2mb' }))
+
+const signedIn = mountOidc(app)
 
 app.get('/healthz', async (_req, res) => {
   try {

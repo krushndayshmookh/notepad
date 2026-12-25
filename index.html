@@ -68,6 +68,63 @@
         font-family: 'Roboto Mono', monospace;
         outline: none;
       }
+
+      #signin {
+        box-sizing: border-box;
+        width: min(360px, calc(100vw - 32px));
+        border: 1px solid #e5e5e5;
+        border-radius: 12px;
+        padding: 24px;
+        font-size: 16px;
+      }
+
+      #signin::backdrop {
+        background: rgba(0, 0, 0, 0.4);
+      }
+
+      #signin h2 {
+        margin: 0 0 16px;
+        font-size: 20px;
+      }
+
+      #signin button,
+      #signin input {
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 48px;
+        border-radius: 8px;
+        border: 1px solid #767676;
+        padding: 0 12px;
+        font: inherit;
+        background: #fff;
+        color: #333;
+      }
+
+      #signin button.primary {
+        background: #222;
+        border-color: #222;
+        color: #fff;
+        font-weight: 600;
+      }
+
+      #signin summary {
+        padding: 14px 0;
+        cursor: pointer;
+      }
+
+      #signin form {
+        display: grid;
+        gap: 8px;
+      }
+
+      #signin-message {
+        margin: 0 0 16px;
+        color: #a40000;
+      }
+
+      #signin-message:empty {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -88,6 +145,24 @@
         @input.sync="saveNote"></div>
     </main>
 
+    <dialog id="signin" aria-labelledby="signin-title">
+      <h2 id="signin-title">Sign in to Notepad</h2>
+      <p id="signin-message" role="alert"></p>
+      <button type="button" class="primary" id="signin-central">Sign in</button>
+      <details id="signin-details">
+        <summary>Use the notepad password</summary>
+        <form id="signin-form">
+          <label for="signin-password">Password</label>
+          <input
+            id="signin-password"
+            type="password"
+            autocomplete="current-password"
+            required />
+          <button type="submit">Open notepad</button>
+        </form>
+      </details>
+    </dialog>
+
     <!-- vue -->
     <script src="https://cdn.jsdelivr.net/npm/vue/dist/vue.js"></script>
     <!-- localforage -->
@@ -106,6 +181,49 @@
         }
       }
 
+      // Asks how to sign in. The central login leaves this page and comes back signed in;
+      // the password is resolved to the caller.
+      var signinMessages = {
+        denied: 'This account cannot open the notepad.',
+        expired: 'Signing in took too long. Please try again.',
+        failed: 'Signing in did not work. Please try again.',
+        unavailable: 'The login server is not reachable. Use the password for now.',
+      }
+      var signinProblem = signinMessages[new URLSearchParams(location.search).get('signin')] || ''
+      if (location.search) history.replaceState(null, '', location.pathname)
+
+      var signinPending = null
+      function askToSignIn(message) {
+        if (signinPending) return signinPending
+        signinPending = new Promise(async function (resolve) {
+          var dialog = document.getElementById('signin')
+          var central = document.getElementById('signin-central')
+          var details = document.getElementById('signin-details')
+          var enabled = await fetch('/api/auth/me')
+            .then((response) => response.json())
+            .then((data) => data.enabled)
+            .catch(() => false)
+          central.hidden = !enabled
+          details.open = !enabled
+          document.getElementById('signin-message').textContent = message
+          central.onclick = function () {
+            location.href = '/api/auth/login'
+          }
+          document.getElementById('signin-form').onsubmit = function (event) {
+            event.preventDefault()
+            var input = document.getElementById('signin-password')
+            var entered = input.value
+            input.value = ''
+            dialog.close()
+            signinPending = null
+            resolve(entered)
+          }
+          dialog.oncancel = (event) => event.preventDefault()
+          dialog.showModal()
+        })
+        return signinPending
+      }
+
       var app = new Vue({
         el: '#app',
         data: {
@@ -114,7 +232,7 @@
           savingNote: false,
         },
         mounted: async function () {
-          this.savedNote = await localforage.getItem('note')
+          this.savedNote = (await localforage.getItem('note')) || ''
           this.note = this.savedNote
 
           this.api('/api/note')
@@ -130,21 +248,27 @@
             })
         },
         methods: {
-          // Sends the saved password with each request and asks for it once when the
-          // server answers 401. The password stays in this browser's local storage.
+          // The central login is a cookie. A saved password is sent along if there is one.
+          // On 401 the dialog asks how to sign in.
           api: async function (url, options) {
             options = options || {}
-            for (var attempt = 0; attempt < 3; attempt++) {
+            var message = signinProblem
+            signinProblem = ''
+            while (true) {
               var headers = Object.assign({}, options.headers || {})
               var password = localStorage.getItem('notepad-password')
               if (password) headers['x-notepad-password'] = password
               var response = await fetch(url, Object.assign({}, options, { headers: headers }))
-              if (response.status !== 401) return response
-              var entered = window.prompt('Password')
-              if (!entered) break
-              localStorage.setItem('notepad-password', entered)
+              if (response.status === 429) {
+                message = 'Too many wrong passwords. Wait 15 minutes, or use Sign in.'
+              } else if (response.status !== 401) {
+                return response
+              } else if (password) {
+                message = 'That password is not right.'
+              }
+              localStorage.removeItem('notepad-password')
+              localStorage.setItem('notepad-password', await askToSignIn(message))
             }
-            throw new Error('not signed in')
           },
           saveNote: debounce(async function (e) {
             this.savingNote = true
