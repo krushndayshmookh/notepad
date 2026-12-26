@@ -3,16 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Krushn's Notepad</title>
+    <title>Notepad</title>
     <meta name="description" content="Krushn's notepad" />
     <meta name="robots" content="noindex, nofollow" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#fbfbf9" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#15171a" media="(prefers-color-scheme: dark)" />
 
-    <link rel="manifest" href="manifest.json" />
-    <link rel="icon" href="icons/mipmap-xxxhdpi/notepad.png" type="image/png" />
-    <link rel="apple-touch-icon" href="icons/mipmap-xxxhdpi/notepad.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" href="/icons/mipmap-xxxhdpi/notepad.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/icons/mipmap-xxxhdpi/notepad.png" />
 
     <style>
       :root {
@@ -106,11 +106,22 @@
         font-weight: 600;
         letter-spacing: 0.01em;
         white-space: nowrap;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .badge {
+        flex: none;
+        padding: 2px 8px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        color: var(--muted);
+        font-size: 12px;
       }
 
       #status {
-        flex: 1;
-        min-width: 0;
+        flex: 1 0 auto;
         display: flex;
         align-items: center;
         justify-content: flex-end;
@@ -387,6 +398,87 @@
         color: var(--muted);
       }
 
+      #notes {
+        width: min(480px, calc(100vw - 32px));
+      }
+
+      #notes section,
+      #notes footer {
+        margin-top: 20px;
+      }
+
+      #notes .bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      #notes .bar h2,
+      #notes .bar h3 {
+        margin: 0;
+      }
+
+      #notes h3 {
+        font-size: 14px;
+        color: var(--muted);
+      }
+
+      #notes ul {
+        list-style: none;
+        margin: 8px 0 0;
+        padding: 0;
+      }
+
+      #notes li a {
+        display: block;
+        min-height: 52px;
+        padding: 8px 12px;
+        border-radius: 8px;
+        color: inherit;
+        text-decoration: none;
+      }
+
+      #notes li a:hover {
+        background: var(--bg);
+      }
+
+      #notes li a[aria-current] {
+        background: var(--bg);
+        box-shadow: inset 0 0 0 1px var(--line);
+        font-weight: 600;
+      }
+
+      #notes li span {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      #notes li .when {
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 400;
+      }
+
+      #notes footer {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+
+      #notes footer .hint {
+        flex-basis: 100%;
+        margin: 0;
+      }
+
+      .quiet.danger {
+        color: var(--danger);
+      }
+
       #history {
         width: min(760px, calc(100vw - 32px));
         height: min(720px, calc(100dvh - 32px));
@@ -479,7 +571,9 @@
   <body>
     <div id="app" v-cloak>
       <header id="header">
-        <h1>Notepad</h1>
+        <button type="button" class="quiet" id="notes-open" aria-haspopup="dialog" @click="openNotes">Notes</button>
+        <h1>{{ title }}</h1>
+        <span class="badge after-start" v-if="current && current.shared">Shared</span>
         <div id="status" :data-state="state" role="status" aria-live="polite">
           <span class="dot" aria-hidden="true"></span>
           <span class="text">{{ statusText }}<span class="count after-start" v-if="state === 'saved' && count !== null"> · {{ countText }}</span></span>
@@ -492,6 +586,11 @@
       <div id="notice" class="after-start" v-if="state === 'failed'">
         <p class="alert" role="alert">The note could not be loaded, so it cannot be edited yet. Trying again by itself.</p>
         <button type="button" class="quiet" @click="retryNow">Try again</button>
+      </div>
+
+      <div id="notice" class="after-start" v-if="state === 'gone'">
+        <p class="alert" role="alert">This note was deleted, or it is not shared with you.</p>
+        <button type="button" class="quiet" @click="openNotes">Open another note</button>
       </div>
 
       <main
@@ -520,6 +619,43 @@
         <button type="button" class="big" id="conflict-theirs" :disabled="conflictBusy" @click="takeTheirs">
           Use the saved note
         </button>
+      </dialog>
+
+      <dialog id="notes" ref="notes" aria-labelledby="notes-title">
+        <div class="bar">
+          <h2 id="notes-title">Notes</h2>
+          <button type="button" class="quiet" @click="closeNotes">Close</button>
+        </div>
+        <p class="alert" role="alert">{{ listError }}</p>
+        <section v-for="group in [{ name: 'Personal', shared: false, notes: personal }, { name: 'Shared', shared: true, notes: shared }]" :key="group.name">
+          <div class="bar">
+            <h3>{{ group.name }}</h3>
+            <button type="button" class="quiet" :disabled="busy" :aria-label="'New ' + group.name.toLowerCase() + ' note'" @click="create(group.shared)">New</button>
+          </div>
+          <p class="hint" v-if="!group.notes.length">{{ group.shared ? 'No shared notes yet. Everyone who can open Notepad can read and edit a shared note.' : 'No personal notes.' }}</p>
+          <ul v-else>
+            <li v-for="item in group.notes" :key="item.id">
+              <a :href="'/n/' + item.id" :aria-current="item.id === noteId ? 'page' : null" @click.exact.prevent="go(item.id)">
+                <span>{{ nameOf(item) }}</span>
+                <span class="when">{{ whenOf(item) }}</span>
+              </a>
+            </li>
+          </ul>
+        </section>
+        <footer v-if="current && current.mine">
+          <p class="hint">The open note</p>
+          <button type="button" class="quiet" :disabled="busy" @click="askShare">{{ current.shared ? 'Make personal' : 'Share' }}</button>
+          <button type="button" class="quiet danger" :disabled="busy" @click="askDelete">Delete</button>
+        </footer>
+      </dialog>
+
+      <dialog id="confirm" ref="confirm" aria-labelledby="confirm-title">
+        <template v-if="ask">
+          <h2 id="confirm-title">{{ ask.title }}</h2>
+          <p>{{ ask.text }}</p>
+          <button type="button" class="big primary" id="confirm-yes" @click="answer(true)">{{ ask.yes }}</button>
+          <button type="button" class="big" @click="answer(false)">Cancel</button>
+        </template>
       </dialog>
 
       <dialog id="history" ref="history" aria-labelledby="history-title">

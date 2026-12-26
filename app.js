@@ -1,4 +1,5 @@
-// Notepad: one note, one page.
+// Notepad: a page shows one note, /n/<id>. Opening another note is a new page load, so all
+// the state below belongs to one note.
 //
 // Rules that protect the note:
 //  - The editor is read-only until the saved note has loaded, or loading has failed and a
@@ -12,6 +13,21 @@
 
   var SAVE_AFTER_MS = 500
   var REQUEST_TIMEOUT_MS = 20000
+
+  // Which note, and whose. The person is known from the last visit until the server says.
+  // What is kept on this device is filed under both, so that two people using one browser
+  // do not see each other's notes.
+  var inAddress = /^\/n\/(\d{1,9})$/.exec(location.pathname)
+  var noteId = inAddress ? Number(inAddress[1]) : null
+  var person = localStorage.getItem('notepad-person')
+  function kept(what) {
+    return what + ':' + person + ':' + noteId
+  }
+  function lastNote(id) {
+    var key = 'notepad-last:' + person
+    if (id) localStorage.setItem(key, String(id))
+    return Number(localStorage.getItem(key)) || null
+  }
 
   // Looked up once, before the note is on the page, so nothing in the note can stand in for them.
   var signin = {
@@ -80,7 +96,8 @@
       signin.central.onclick = async function () {
         // Unsaved text waits on this device. If it cannot, the browser warns before leaving.
         leaving = !dirty || (await keepDraft())
-        location.href = '/api/auth/login'
+        localStorage.removeItem('notepad-person') // someone else may sign in
+        location.href = '/api/auth/login?next=' + encodeURIComponent(location.pathname)
       }
       signin.form.onsubmit = function (event) {
         event.preventDefault()
@@ -134,7 +151,40 @@
   }
 
   function postJson(url, data) {
-    return api(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
+    return sendJson('POST', url, data)
+  }
+  function sendJson(method, url, data) {
+    return api(url, { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
+  }
+
+  function noteUrl(rest) {
+    return '/api/notes/' + noteId + (rest || '')
+  }
+
+  // Before there were several notes, this device filed its copies without a name.
+  async function adoptOldCopies() {
+    try {
+      var draft = await localforage.getItem('draft')
+      if (draft && !(await localforage.getItem(kept('draft')))) await localforage.setItem(kept('draft'), draft)
+      await localforage.removeItem('draft')
+    } catch (error) {}
+  }
+
+  // Where the caret is, counted in characters, to put it back after the note is refilled.
+  function caretOffset() {
+    var selection = window.getSelection()
+    if (document.activeElement !== editor || !selection.rangeCount) return null
+    var range = selection.getRangeAt(0).cloneRange()
+    range.setStart(editor, 0)
+    return range.toString().length
+  }
+  function placeCaret(offset) {
+    var walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT)
+    var node
+    while ((node = walker.nextNode())) {
+      if (offset <= node.length) return window.getSelection().collapse(node, offset)
+      offset -= node.length
+    }
   }
 
   // ---- the note -------------------------------------------------------------------------
@@ -157,7 +207,7 @@
   // Puts unsaved text on this device. False when the browser refuses (private mode, no space).
   async function keepDraft() {
     try {
-      await localforage.setItem('draft', { body: editor.innerHTML, baseVersion: baseVersion, keep: keepReason, at: Date.now() })
+      await localforage.setItem(kept('draft'), { body: editor.innerHTML, baseVersion: baseVersion, keep: keepReason, at: Date.now() })
       return true
     } catch (error) {
       return false
@@ -193,6 +243,7 @@
     error: 'Not saved',
     conflict: 'Not saved',
     failed: 'Not loaded',
+    gone: 'Not available',
     signin: 'Sign in to open the note',
   }
 
@@ -210,12 +261,29 @@
       conflictTheirs: '',
       conflictError: '',
       conflictBusy: false,
+      notes: [],
+      noteId: noteId,
+      listError: '',
+      busy: false,
+      ask: null, // the question in the confirm dialog
     },
     computed: {
       statusText: function () { return statusTexts[this.state] },
       countText: function () { return characters(this.count) },
       canRestore: function () { return this.ready && this.state === 'saved' },
+      current: function () {
+        var id = this.noteId
+        return this.notes.find(function (note) { return note.id === id }) || null
+      },
+      title: function () { return this.current ? this.nameOf(this.current) : 'Notepad' },
+      personal: function () { return this.notes.filter(function (note) { return !note.shared }) },
+      shared: function () { return this.notes.filter(function (note) { return note.shared }) },
       previewTitle: function () { return this.preview ? this.preview.when : '' },
+    },
+    watch: {
+      title: function (title) {
+        document.title = this.current ? title + ' · Notepad' : 'Notepad'
+      },
     },
     mounted: async function () {
       var self = this
@@ -236,6 +304,9 @@
       })
       window.addEventListener('online', function () { self.retryNow() })
       window.addEventListener('focus', function () { self.refresh() })
+      setInterval(function () { // someone else may be writing in a shared note
+        if (self.current && self.current.shared && document.visibilityState === 'visible') self.refresh()
+      }, 8000)
       document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'hidden') self.saveNow()
         else self.refresh()
@@ -249,10 +320,11 @@
       })
 
       // Something to read while the saved note loads. Still read-only.
-      try {
-        var cache = await localforage.getItem('cache')
-        var draft = await localforage.getItem('draft')
-        var first = (draft && draft.body) || (cache && cache.body) || (await localforage.getItem('note'))
+      if (person && noteId === null) noteId = this.noteId = lastNote()
+      if (person && noteId !== null) try {
+        var cache = await localforage.getItem(kept('cache'))
+        var draft = await localforage.getItem(kept('draft'))
+        var first = (draft && draft.body) || (cache && cache.body)
         if (typeof first === 'string' && shown === null) editor.innerHTML = cleanStored(first)
       } catch (error) {}
       this.load()
@@ -267,7 +339,7 @@
         this.ready = yes
         editor.contentEditable = yes ? 'true' : 'false'
         editor.setAttribute('aria-readonly', yes ? 'false' : 'true')
-        editor.setAttribute('aria-busy', yes || this.state === 'failed' || this.state === 'conflict' ? 'false' : 'true')
+        editor.setAttribute('aria-busy', yes || this.state === 'failed' || this.state === 'conflict' || this.state === 'gone' ? 'false' : 'true')
       },
 
       // ---- loading ----
@@ -276,7 +348,9 @@
         var data
         try {
           if (!this.ready) this.state = 'loading'
-          var response = await api('/api/note')
+          if (!this.notes.length) await this.loadNotes()
+          var response = await api(noteUrl())
+          if (response.status === 404) return this.gone()
           if (!response.ok) throw new Error('load failed: ' + response.status)
           data = await response.json()
           if (typeof data.body !== 'string') throw new Error('load failed: no body')
@@ -287,7 +361,7 @@
         retryDelay = 3000
         var version = Number.isInteger(data.version) ? data.version : null
         var draft = null
-        try { draft = await localforage.getItem('draft') } catch (error) {}
+        try { draft = await localforage.getItem(kept('draft')) } catch (error) {}
         if (theirs) return // a conflict is being settled
         if (dirty) return this.save() // typed while offline: the save checks the version
         if (draft && typeof draft.body === 'string' && draft.body !== data.body) {
@@ -304,23 +378,60 @@
           }
           return this.conflict({ version: version, body: data.body })
         }
-        if (draft) localforage.removeItem('draft').catch(function () {})
+        if (draft) localforage.removeItem(kept('draft')).catch(function () {})
         baseVersion = version
         this.fill(data.body)
         this.state = 'saved'
         this.editable(true)
-        localforage.setItem('cache', { body: data.body, version: version }).catch(function () {})
+        localforage.setItem(kept('cache'), { body: data.body, version: version }).catch(function () {})
+      },
+      // Learns who this is and which notes there are, and settles which one to show.
+      loadNotes: async function () {
+        var response = await api('/api/notes')
+        if (!response.ok) throw new Error('list failed: ' + response.status)
+        var data = await response.json()
+        if (data.person.id !== person) {
+          if (!this.ready) editor.innerHTML = '' // may be another person's copy
+          person = data.person.id
+          localStorage.setItem('notepad-person', person)
+          if (!inAddress) noteId = null
+        }
+        this.notes = data.notes
+        var known = function (id) { return data.notes.some(function (note) { return note.id === id }) }
+        if (!inAddress && !known(noteId)) {
+          var last = lastNote()
+          var mine = data.notes.find(function (note) { return !note.shared })
+          noteId = known(last) ? last : (mine || data.notes[0]).id
+        }
+        this.noteId = noteId
+        if (known(noteId)) {
+          lastNote(noteId)
+          if (location.pathname !== '/n/' + noteId) history.replaceState(null, '', '/n/' + noteId)
+        }
+        if (noteId === 1 && known(1)) await adoptOldCopies()
+        ;['cache', 'note'].forEach(function (old) { localforage.removeItem(old).catch(function () {}) })
+      },
+      // Deleted, or no longer shared with this person. Unsaved typing stays readable and on this device.
+      gone: function () {
+        clearTimeout(saveTimer)
+        clearTimeout(retryTimer)
+        if (!dirty) {
+          editor.innerHTML = ''
+          localforage.removeItem(kept('cache')).catch(function () {})
+        }
+        this.state = 'gone'
+        this.editable(false)
       },
       // The server did not answer. With a versioned copy on this device, typing is safe:
       // the save will be checked against the version when the connection is back.
       loadFailed: async function () {
         var self = this
-        if (!this.ready) {
+        if (!this.ready && person && noteId !== null) {
           var cache = null
           var draft = null
           try {
-            cache = await localforage.getItem('cache')
-            draft = await localforage.getItem('draft')
+            cache = await localforage.getItem(kept('cache'))
+            draft = await localforage.getItem(kept('draft'))
           } catch (error) {}
           if (draft && typeof draft.body === 'string') {
             baseVersion = draft.baseVersion === undefined ? null : draft.baseVersion
@@ -339,6 +450,9 @@
             this.state = 'failed'
             this.editable(false)
           }
+        } else if (!this.ready) {
+          this.state = 'failed'
+          this.editable(false)
         }
         clearTimeout(retryTimer)
         retryTimer = setTimeout(function () { self.load() }, retryDelay)
@@ -350,14 +464,17 @@
         if (this.state !== 'saved' || Date.now() - lastRefresh < 5000) return
         lastRefresh = Date.now()
         try {
-          var response = await api('/api/note')
-          if (!response.ok) return
+          var response = await api(noteUrl('?since=' + baseVersion))
+          if (response.status === 404 && !dirty && !saving) return this.gone()
+          if (response.status === 204 || !response.ok) return
           var data = await response.json()
           if (typeof data.body !== 'string' || !Number.isInteger(data.version)) return
           if (dirty || saving || theirs || data.version === baseVersion) return
           baseVersion = data.version
+          var caret = caretOffset()
           this.fill(data.body)
-          localforage.setItem('cache', { body: data.body, version: data.version }).catch(function () {})
+          if (caret !== null) placeCaret(caret)
+          localforage.setItem(kept('cache'), { body: data.body, version: data.version }).catch(function () {})
         } catch (error) {}
       },
 
@@ -400,12 +517,13 @@
         var response = null
         var data = null
         try {
-          response = await postJson('/api/note', sent)
+          response = await postJson(noteUrl(), sent)
           data = await response.json()
         } catch (error) {
           data = null
         }
         saving = false
+        if (response && response.status === 404) return this.gone()
         if (response && response.status === 409 && data && typeof data.body === 'string') {
           if (data.body !== body && data.body !== unconfirmed) return this.conflict(data)
           // The saved note is what this page sent earlier: that save arrived, its answer did not.
@@ -428,13 +546,13 @@
         keepReason = null
         if (Number.isInteger(data.version)) baseVersion = data.version
         shown = null
-        try { await localforage.setItem('cache', { body: body, version: baseVersion }) } catch (error) {}
+        try { await localforage.setItem(kept('cache'), { body: body, version: baseVersion }) } catch (error) {}
         if (seen !== changes) return this.save()
         dirty = false
         this.count = editor.textContent.length
         this.state = 'saved'
         try {
-          await localforage.removeItem('draft')
+          await localforage.removeItem(kept('draft'))
           if (dirty) await keepDraft()
         } catch (error) {}
       },
@@ -469,7 +587,7 @@
         this.conflictBusy = true
         this.conflictError = ''
         try {
-          var response = await postJson('/api/note/history', { body: editor.innerHTML })
+          var response = await postJson(noteUrl('/history'), { body: editor.innerHTML })
           if (!response.ok) throw new Error('not kept')
         } catch (error) {
           this.conflictBusy = false
@@ -479,10 +597,102 @@
         theirs = null
         dirty = false
         shown = null
-        try { await localforage.removeItem('draft') } catch (error) {}
+        try { await localforage.removeItem(kept('draft')) } catch (error) {}
         this.$refs.conflict.close()
         this.state = 'loading'
         this.load()
+      },
+
+      // ---- the list of notes ----
+      nameOf: function (note) {
+        return note.title || 'Empty note'
+      },
+      whenOf: function (note) {
+        var when = note.updatedAt ? dates.format(new Date(note.updatedAt)) : ''
+        return note.shared && !note.mine && note.owner ? 'From ' + note.owner + (when ? ' · ' + when : '') : when
+      },
+      openNotes: async function () {
+        this.listError = ''
+        this.$refs.notes.showModal()
+        try {
+          await this.settle()
+          await this.loadNotes()
+        } catch (error) {
+          this.listError = 'The list could not be updated. Check the connection.'
+        }
+      },
+      closeNotes: function () {
+        this.$refs.notes.close()
+      },
+      // Waits until everything typed is saved. False when that takes too long.
+      settle: async function () {
+        if (this.state === 'gone') return true
+        this.saveNow()
+        for (var waited = 0; (dirty || saving) && waited < 8000; waited += 100) {
+          await new Promise(function (done) { setTimeout(done, 100) })
+        }
+        return !dirty && !saving
+      },
+      // Runs one change to the list, never while this note has unsaved text.
+      act: async function (work) {
+        if (this.busy) return
+        this.busy = true
+        this.listError = ''
+        try {
+          if (!(await this.settle())) {
+            this.listError = 'This note is not saved yet. Wait until it says Saved, then try again.'
+          } else {
+            await work.call(this)
+          }
+        } catch (error) {
+          this.listError = 'That did not work. Check the connection and try again.'
+        }
+        this.busy = false
+      },
+      go: function (id) {
+        if (id === this.noteId && this.state !== 'gone') return this.closeNotes()
+        this.act(function () { location.href = '/n/' + id })
+      },
+      create: function (shared) {
+        this.act(async function () {
+          var response = await postJson('/api/notes', { shared: shared })
+          if (!response.ok) throw new Error('not created')
+          location.href = '/n/' + (await response.json()).id
+        })
+      },
+      askShare: function () {
+        this.ask = this.current.shared
+          ? { title: 'Make this note personal?', text: 'Only you will be able to open it. Everyone else loses access.', yes: 'Make it personal', run: this.share.bind(this, false) }
+          : { title: 'Share this note?', text: 'Everyone who can open Notepad will be able to read and edit it.', yes: 'Share', run: this.share.bind(this, true) }
+        this.$refs.confirm.showModal()
+      },
+      askDelete: function () {
+        this.ask = {
+          title: 'Delete this note?',
+          text: '“' + this.title + '” will be removed' + (this.current.shared ? ' for everyone.' : '.'),
+          yes: 'Delete',
+          run: this.remove,
+        }
+        this.$refs.confirm.showModal()
+      },
+      answer: function (yes) {
+        var run = this.ask.run
+        this.$refs.confirm.close()
+        if (yes) run()
+      },
+      share: function (shared) {
+        this.act(async function () {
+          var response = await sendJson('PATCH', noteUrl(), { shared: shared })
+          if (!response.ok) throw new Error('not changed')
+          await this.loadNotes()
+        })
+      },
+      remove: function () {
+        this.act(async function () {
+          var response = await sendJson('DELETE', noteUrl(), {})
+          if (!response.ok) throw new Error('not deleted')
+          location.href = '/'
+        })
       },
 
       // ---- history ----
@@ -492,7 +702,7 @@
         this.historyLoading = true
         this.$refs.history.showModal()
         try {
-          var response = await api('/api/note/history')
+          var response = await api(noteUrl('/history'))
           if (!response.ok) throw new Error('history failed')
           var data = await response.json()
           this.versions = data.versions.map(function (version) {
@@ -515,7 +725,7 @@
       openVersion: async function (version) {
         this.historyError = ''
         try {
-          var response = await api('/api/note/history/' + version.id)
+          var response = await api(noteUrl('/history/' + version.id))
           if (!response.ok) throw new Error('version failed')
           var data = await response.json()
           this.preview = { when: version.when, html: cleanStored(data.body) }

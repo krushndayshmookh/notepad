@@ -46,6 +46,10 @@ spec:
               value: "3000"
             - name: HOST
               value: 0.0.0.0
+            # Krushn's user id at auth.dayshmookh.work: owns the first note, and is who
+            # the notepad password stands for.
+            - name: NOTEPAD_OWNER_ID
+              value: 473704d0-f772-4cdf-9687-992862d83887
           envFrom:
             # Built by scripts/deploy.sh from secrets/notepad.env (gitignored).
             - secretRef:

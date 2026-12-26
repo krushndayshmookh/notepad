@@ -1,7 +1,7 @@
 // Offline copy of the page. The page itself is fetched from the network first, so a new
 // version is used as soon as the device is online; the cache is only the offline fallback.
 // The note never passes through here: /api/ is left alone.
-const CACHE = 'notepad-v2'
+const CACHE = 'notepad-v3'
 const SHELL = ['/', '/app.js', '/vendor/vue.min.js', '/vendor/localforage.min.js', '/vendor/purify.min.js', '/manifest.json']
 
 self.addEventListener('install', (event) => {
