@@ -79,7 +79,7 @@ export function mountOidc(app, env = process.env) {
   function safeNext(value) {
     try {
       const url = new URL(String(value || '/'), base)
-      if (url.origin === base.origin && !url.pathname.startsWith('/api/')) return url.pathname + url.search
+      if (url.origin === base.origin && !/^\/(\/|api\/)/.test(url.pathname)) return url.pathname + url.search
     } catch {}
     return '/'
   }
